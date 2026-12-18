@@ -29,6 +29,46 @@ defined('MOODLE_INTERNAL') || die();
 class plagiarism_plugin_plagaware_submissions
 {
 
+	/** Seconds after which a check still waiting for its callback is considered timed out. */
+	const CALLBACK_TIMEOUT = 3 * 60 * 60;
+
+	/**
+	 * Return the site secret used to sign callback URLs, generating it on first use.
+	 */
+	public static function get_callback_secret(): string {
+		$secret = get_config('plagiarism_plagaware', 'callbacksecret');
+		if (empty($secret)) {
+			$secret = random_string(64);
+			set_config('callbacksecret', $secret, 'plagiarism_plagaware');
+			set_config('callbacksecretcreated', time(), 'plagiarism_plagaware');
+		}
+		return $secret;
+	}
+
+	/**
+	 * Return the token that authenticates PlagAware callbacks for the given record.
+	 */
+	public static function get_callback_token(int $recordid): string {
+		return hash_hmac('sha256', 'callback:' . $recordid, self::get_callback_secret());
+	}
+
+	/**
+	 * Check whether a callback for the given record is authentic.
+	 */
+	public static function is_valid_callback(stdClass $record, string $token): bool {
+		if ($token !== '') {
+			return hash_equals(self::get_callback_token($record->id), $token);
+		}
+
+		// Checks submitted before callback tokens were introduced have no token in their callback URL.
+		// Accept them only while they are still pending and have not timed out.
+		$secretcreated = (int) get_config('plagiarism_plagaware', 'callbacksecretcreated');
+		return $secretcreated
+			&& $record->status === 'waiting'
+			&& $record->timecreated < $secretcreated
+			&& (time() - $record->timecreated) < self::CALLBACK_TIMEOUT;
+	}
+
 	/**
 	 * Create a new record to track file submissions to PlagAware with default settings
 	 */
@@ -70,7 +110,7 @@ class plagiarism_plugin_plagaware_submissions
 	}
 
 	/**
-	 * Fetch an existing record for a given online text transmission. Used to make sure files are not submitted repeatedly.
+	 * Fetch an existing record for a given online text transmission. Used to make sure texts are not submitted repeatedly.
 	 */
 	private static function GetExistingPlagAwareTextRecord($assignid, $userid) {
 		global $DB;
@@ -82,33 +122,47 @@ class plagiarism_plugin_plagaware_submissions
 
 	/**
 	 * Submit a file or online text to PlagAware. Update record with error message in case of failure.
-	 * Returns true in case of success, false in case of failure
+	 *
+	 * @return bool true in case of success, false in case of failure
 	 */
 	private static function SubmitRecord($record, $testText = null, $fileinfo = null) {
 
-		global $DB, $CFG;
+		global $DB;
 		$plagawareconfig = get_config('plagiarism_plagaware');
 
-		// submit the file to PlagAware and register callback function
-		$resultUrl = $CFG->wwwroot . "/plagiarism/plagaware/callback.php?recoredid=" . $record->id;
+		// Submit the file to PlagAware and register the callback URL.
+		$resultUrl = (new moodle_url('/plagiarism/plagaware/callback.php', [
+			'recordid' => $record->id,
+			'token' => self::get_callback_token($record->id),
+		]))->out(false);
 		$userCode = $plagawareconfig->usercode;
-		$sendrequest = self::SubmitPlagAware($userCode, $resultUrl, $testText, $reportName = null, $reportComment = null, $projectId = null, $fileinfo, $dryRun = false);
-		
-		// in case of success, PlagAware returns a JSON object
-		$replyObject = json_decode($sendrequest);
-		// if the object cannot be read, treat PlagAware return message as error message and mark the file as error
+		$sendrequest = self::SubmitPlagAware($userCode, $resultUrl, $testText, null, null, null, $fileinfo);
+
+		// In case of success, PlagAware returns a JSON object.
+		$replyObject = $sendrequest ? json_decode($sendrequest) : null;
+		// Otherwise treat the reply as error message and mark the record as failed.
 		if (!$replyObject) {
 			$record->status = "error";
-			$record->reporturl = $sendrequest; // Attention: we're hijacking expected report url as description for the error
-			$DB->update_record('plagiarism_plagaware', $record, $bulk = false);
+			// The reporturl field holds the error message for failed records (max. 255 chars).
+			$record->reporturl = core_text::substr($sendrequest ?: get_string('error', 'plagiarism_plagaware'), 0, 255);
+			$DB->update_record('plagiarism_plagaware', $record);
 			return false;
 		}
 		return true;
 	}
 
+	/**
+	 * Manually submit a submission file to PlagAware.
+	 *
+	 * @param int $userid
+	 * @param int $fid File id
+	 * @param int $contextid Unused
+	 * @param int $cmidd Assignment submission id (the file's itemid)
+	 * @return bool
+	 */
 	public static function check_and_send_submission_file_to_plagaware($userid, $fid, $contextid, $cmidd)
 	{
-		global $DB, $CFG;
+		global $DB;
 
 		$plagawareconfig = get_config('plagiarism_plagaware');
 
@@ -116,11 +170,8 @@ class plagiarism_plugin_plagaware_submissions
 			$submissionid = $cmidd;
 
 			if ($assignid = $DB->get_field('assignsubmission_file', 'assignment', array('submission' => $submissionid))) {
-				if ($assignmentplagaware = $DB->get_field('plagiarism_plagaware_assign', 'enabled', array('assignid' => $assignid))) {
+				if ($DB->get_field('plagiarism_plagaware_assign', 'enabled', array('assignid' => $assignid))) {
 
-					require_once($CFG->dirroot . '/mod/assign/locallib.php');
-
-					//$params = array('contextid' => $contextid, 'userid' => $userid);
 					$params = array('fid' => $fid);
 					$sql = "SELECT * FROM {files} ";
 					$sql .= "WHERE id = :fid ";
@@ -129,38 +180,46 @@ class plagiarism_plugin_plagaware_submissions
 					$transmissionSuccess = true;
 
 					foreach ($fileinfos as $fileinfo) {
-						
 						$record = self::CreateNewPlagAwareFileRecord($assignid, $userid, $fileinfo);
 						$existingRecord = self::GetExistingPlagAwareFileRecord($assignid, $userid, $fileinfo);
-						//print_object($existingRecord);
 
-						// if there is no record for this file (was never sent to Plagaware before), create a new default record
+						// Create a new record if this was never sent to PlagAware before, otherwise reset the existing one.
 						if (!$existingRecord) {
 							$record->id = $DB->insert_record('plagiarism_plagaware', $record);
-						} // otherwise, update the existing record with default parameters
-						else {
+						} else {
 							$record->id = $existingRecord->id;
-							$DB->update_record('plagiarism_plagaware', $record, $bulk = false);
+							$DB->update_record('plagiarism_plagaware', $record);
 						}
 						$transmissionSuccess &= self::SubmitRecord($record, null, $fileinfo);
 					}
 
-					return $transmissionSuccess;
+					return (bool) $transmissionSuccess;
 				}
 			}
 		}
+		return false;
 	}
 
+	/**
+	 * Manually submit the latest online text of a user in an assignment to PlagAware.
+	 *
+	 * @param int $userid
+	 * @param int $assignmentid
+	 * @return bool
+	 */
 	public static function check_and_send_submission_text_to_plagaware($userid, $assignmentid)
 	{
-		global $DB, $CFG;
+		global $DB;
 
 		$sqlz = "SELECT a.id, o.onlinetext,o.id as tid
 			FROM {assignsubmission_onlinetext} o
 			JOIN {assign_submission} a ON a.id = o.submission
 			WHERE a.userid = ? AND o.assignment = ?
 			ORDER BY a.id DESC";
-		$moodletextsubmissions = $DB->get_record_sql($sqlz, array($userid, $assignmentid));
+		$moodletextsubmissions = $DB->get_record_sql($sqlz, array($userid, $assignmentid), IGNORE_MULTIPLE);
+		if (!$moodletextsubmissions) {
+			return false;
+		}
 		$plagawareconfig = get_config('plagiarism_plagaware');
 
 		if (isset($plagawareconfig->enabled) && $plagawareconfig->enabled) {
@@ -173,58 +232,63 @@ class plagiarism_plugin_plagaware_submissions
 					$existingRecord = self::GetExistingPlagAwareTextRecord($assignmentid, $userid);
 					$record = self::CreateNewPlagAwareTextRecord($assignsubmission, $userid);
 
-					$transmissionSuccess = true;
-
-					// if there is no record for this file (was never sent to Plagaware before), create a new default record
+					// Create a new record if this was never sent to PlagAware before, otherwise reset the existing one.
 					if (!$existingRecord) {
 						$record->id = $DB->insert_record('plagiarism_plagaware', $record);
-					} // otherwise, update the existing record with default parameters
-					else {
+					} else {
 						$record->id = $existingRecord->id;
-						$DB->update_record('plagiarism_plagaware', $record, $bulk = false);
+						$DB->update_record('plagiarism_plagaware', $record);
 					}
 					$testText = base64_encode($assignsubmission->onlinetext);
-					$transmissionSuccess &= self::SubmitRecord($record, $testText, null);
-					return $transmissionSuccess;
+					return self::SubmitRecord($record, $testText, null);
 				}
 			}
 		}
+		return false;
 	}
 
-
+	/**
+	 * Event observer: automatically submit newly uploaded files of a file submission.
+	 *
+	 * @param \assignsubmission_file\event\submission_created|\assignsubmission_file\event\submission_updated $event
+	 */
 	public static function auto_check_and_send_submission_file_to_plagaware($event)
 	{
+		global $DB;
 
 		$userid = $event->userid;
-		$contextid = $event->contextid;
-		$cmidd = $event->objectid;
-
-		global $DB, $CFG;
-
 		$plagawareconfig = get_config('plagiarism_plagaware');
 
 		if (isset($plagawareconfig->enabled) && $plagawareconfig->enabled) {
-			$submissionid = $cmidd;
+			$filesubmission = $DB->get_record('assignsubmission_file', array('id' => $event->objectid));
 
-			if ($assignid = $DB->get_field('assignsubmission_file', 'assignment', array('id' => $submissionid))) {
-				if ($DB->get_field('plagiarism_plagaware_assign', 'enabled', array('assignid' => $assignid)) && $DB->get_field('plagiarism_plagaware_assign', 'autoenabled', array('assignid' => $assignid))) {
+			if ($filesubmission) {
+				$assignid = $filesubmission->assignment;
+				$assignconfig = $DB->get_record('plagiarism_plagaware_assign', array('assignid' => $assignid), '*', IGNORE_MULTIPLE);
+				if ($assignconfig && $assignconfig->enabled && $assignconfig->autoenabled) {
 
-					require_once($CFG->dirroot . '/mod/assign/locallib.php');
-
-					$params = array('contextid' => $contextid, 'userid' => $userid);
-					$sql = "SELECT * FROM {files} ";
-					$sql .= "WHERE filename != '.' ";
-					$sql .= "AND contextid= :contextid ";
-					$sql .= "AND userid = :userid ";
+					$params = array(
+						'contextid' => $event->contextid,
+						'component' => 'assignsubmission_file',
+						'filearea' => 'submission_files',
+						'itemid' => $filesubmission->submission,
+						'userid' => $userid,
+					);
+					$sql = "SELECT * FROM {files}
+						WHERE filename != '.'
+						AND contextid = :contextid
+						AND component = :component
+						AND filearea = :filearea
+						AND itemid = :itemid
+						AND userid = :userid";
 					$fileinfos = $DB->get_records_sql($sql, $params);
 
 					foreach ($fileinfos as $fileinfo) {
-
-						$record = self::CreateNewPlagAwareFileRecord($assignid, $userid, $fileinfo);
 						$existingRecord = self::GetExistingPlagAwareFileRecord($assignid, $userid, $fileinfo);
 
-						// Only consider newly submitted files to prevent double-checking of already checked files
+						// Only submit new files to prevent checking the same file twice.
 						if (!$existingRecord) {
+							$record = self::CreateNewPlagAwareFileRecord($assignid, $userid, $fileinfo);
 							$record->id = $DB->insert_record('plagiarism_plagaware', $record);
 							self::SubmitRecord($record, null, $fileinfo);
 						}
@@ -234,31 +298,29 @@ class plagiarism_plugin_plagaware_submissions
 		}
 	}
 
-
-
+	/**
+	 * Event observer: automatically submit an online text, if it has not been submitted before.
+	 *
+	 * @param \assignsubmission_onlinetext\event\submission_created|\assignsubmission_onlinetext\event\submission_updated $event
+	 */
 	public static function auto_check_and_send_submission_text_to_plagaware($event)
 	{
+		global $DB;
+
 		$userid = $event->userid;
-
-		global $DB, $CFG;
-
-		$sqlz = "SELECT *
-			FROM {assignsubmission_onlinetext} 
-			WHERE id = ? ";
-		$moodletextsubmissions = $DB->get_record_sql($sqlz, array($event->objectid));
 		$plagawareconfig = get_config('plagiarism_plagaware');
 
 		if (isset($plagawareconfig->enabled) && $plagawareconfig->enabled) {
-			$assignmentid = $moodletextsubmissions->assignment;
 			if ($assignsubmission = $DB->get_record('assignsubmission_onlinetext', array('id' => $event->objectid))) {
+				$assignmentid = $assignsubmission->assignment;
+				$assignconfig = $DB->get_record('plagiarism_plagaware_assign', array('assignid' => $assignmentid), '*', IGNORE_MULTIPLE);
 
-				if ($DB->get_field('plagiarism_plagaware_assign', 'enabled', array('assignid' => $assignmentid)) && $DB->get_field('plagiarism_plagaware_assign', 'autoenabled', array('assignid' => $assignmentid))) {
-
+				if ($assignconfig && $assignconfig->enabled && $assignconfig->autoenabled) {
 					$existingRecord = self::GetExistingPlagAwareTextRecord($assignmentid, $userid);
-					$record = self::CreateNewPlagAwareTextRecord($assignsubmission, $userid);
 
-					// Only submit if the text has not been submitted before
+					// Only submit if the text has not been submitted before.
 					if (!$existingRecord) {
+						$record = self::CreateNewPlagAwareTextRecord($assignsubmission, $userid);
 						$record->id = $DB->insert_record('plagiarism_plagaware', $record);
 						$testText = base64_encode($assignsubmission->onlinetext);
 						self::SubmitRecord($record, $testText, null);
@@ -268,7 +330,19 @@ class plagiarism_plugin_plagaware_submissions
 		}
 	}
 
-
+	/**
+	 * Send a file or text to the PlagAware API.
+	 *
+	 * @param string $UserCode PlagAware API user code
+	 * @param string $resultUrl Callback URL PlagAware reports the result to
+	 * @param string|null $testText Base64 encoded text to check
+	 * @param string|null $reportName
+	 * @param string|null $reportComment
+	 * @param int|null $projectId
+	 * @param stdClass|null $filelocation Record from the files table of the file to check
+	 * @param bool $dryRun
+	 * @return string|false Raw response of the API, false if the request failed
+	 */
 	public static function SubmitPlagAware($UserCode, $resultUrl, $testText, $reportName = null, $reportComment = null, $projectId = null, $filelocation = null, $dryRun = false)
 	{
 		global $USER;
@@ -296,7 +370,7 @@ class plagiarism_plugin_plagaware_submissions
 		}
 		$content .= "--$boundary\n";
 
-		// Collect FILE data
+		// Add the file to check.
 		if ($filelocation) {
 
 			// Get the content of the file.
@@ -311,9 +385,9 @@ class plagiarism_plugin_plagaware_submissions
 				$filelocation->filename
 			);
 
-			if ($file)
+			if ($file) {
 				$fcontent = $file->get_content();
-			$fileext = "." . pathinfo($filelocation->filename, PATHINFO_EXTENSION);
+			}
 			$filedata = array("TestFile", basename($filelocation->filename), $fcontent);
 			$content .= "Content-Disposition: form-data; name=\"{$filedata[0]}\"; filename=\"{$filedata[1]}\"\n";
 			$content .= "Content-Transfer-Encoding: binary\n\n";
@@ -321,7 +395,6 @@ class plagiarism_plugin_plagaware_submissions
 			$content .= "--$boundary--\n";
 		}
 
-		//Create stream context
 		$context = stream_context_create(
 			array(
 				'http' => array(
@@ -332,10 +405,6 @@ class plagiarism_plugin_plagaware_submissions
 			)
 		);
 
-
-		$result = file_get_contents($url, false, $context);
-		return $result;
+		return file_get_contents($url, false, $context);
 	}
-
-
 }

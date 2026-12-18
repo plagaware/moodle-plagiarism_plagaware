@@ -30,7 +30,7 @@ $string['enabled']                      = 'Enable PlagAware';
 $string['enabled_long']                 = 'Enable PlagAware globally in this Moodle instance';
 $string['plagaware_auto_post']          = 'Auto submit to PlagAware';
 $string['enabled_help']                 = 'Enable PlagAware to enable plagiarism checking of assignments';
-$string['saved_plagaware_settings']     = 'Settings succesfully saved';
+$string['saved_plagaware_settings']     = 'Settings successfully saved';
 $string['plagaware_settings_header']    = 'PlagAware Settings';
 $string['view_report']                  = 'View';
 $string['view_report_pdf']              = 'PDF';
@@ -49,6 +49,16 @@ $string['privacy:metadata:userid'] = 'The ID of the user who submitted the file.
 $string['privacy:metadata:assignid'] = 'The ID of the assignment the file was submitted to.';
 $string['privacy:metadata:fileid'] = 'The ID of the Moodle file.';
 $string['privacy:metadata:result'] = 'The calculated similarity score of the submission.';
+$string['privacy:metadata:plagaware_api'] = 'Submitted files and online texts are sent to the PlagAware service to check them for plagiarism. The check and its report are stored in the PlagAware account of this Moodle site.';
+$string['privacy:metadata:plagaware_api:content'] = 'The content of the submitted file or online text.';
+$string['privacy:metadata:plagaware_api:filename'] = 'The name of the submitted file.';
+$string['privacy:metadata:plagaware_api:lang'] = 'The language of the user who triggers the check, used for the report.';
+$string['privacy:metadata:plagaware_library'] = 'If library synchronization is enabled, submitted files are uploaded to the PlagAware library of this Moodle site after the assignment cut-off date, so that later submissions can be compared with them.';
+$string['privacy:metadata:plagaware_library:file'] = 'The content of the submitted file.';
+$string['privacy:metadata:plagaware_library:filename'] = 'The name of the submitted file.';
+$string['privacy:metadata:plagaware_library:userid'] = 'The ID of the user who submitted the file.';
+$string['privacy:metadata:plagaware_library:assignmentname'] = 'The name of the assignment the file was submitted to.';
+$string['privacy:metadata:plagaware_library:timemodified'] = 'The time the submission was last modified.';
 
 
 $string['taskname'] = 'Scheduled Task for PlagAware Plugin';

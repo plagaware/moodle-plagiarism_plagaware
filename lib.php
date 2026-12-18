@@ -25,9 +25,10 @@
 defined('MOODLE_INTERNAL') || die();
 global $CFG;
 require_once($CFG->dirroot . '/plagiarism/lib.php');
-require_once($CFG->libdir . '/filelib.php');
-require_once($CFG->libdir . '/accesslib.php');
 
+/**
+ * PlagAware plagiarism plugin: renders the check status next to assignment submissions.
+ */
 class plagiarism_plugin_plagaware extends plagiarism_plugin
 {
     public static function default_plugin_options()
@@ -37,17 +38,20 @@ class plagiarism_plugin_plagaware extends plagiarism_plugin
         ];
     }
 
+    /**
+     * Return the PlagAware status and actions to show next to a submitted file or online text.
+     *
+     * @param array $linkarray Submission details passed in by mod_assign
+     * @return string HTML
+     */
     public function get_links($linkarray)
     {
-        global $DB, $CFG;
-
-        //(json_encode($linkarray), DEBUG_DEVELOPER, true);     // uncomment for extra bug fixing
+        global $DB;
 
         $configsettings = get_config('plagiarism_plagaware');
 
-        $action = optional_param('action', 0, PARAM_RAW);
+        $action = optional_param('action', '', PARAM_ALPHA);
         $params = array(
-            'cmid' => $linkarray['cmid'],
             'userid' => $linkarray['userid'],
         );
         $sql = "SELECT pca.enabled ";
@@ -67,9 +71,11 @@ class plagiarism_plugin_plagaware extends plagiarism_plugin
                 $okIcon         = '<i class="icon fa fa-check-circle fa-fw" style="color: #000088"></i>';
                 $errorIcon         = '<i class="icon fa fa-exclamation-triangle fa-fw" style="color: #dd0000;"></i>';
 
-                $submissionUrl  = $CFG->wwwroot . "/plagiarism/plagaware/post.php";
-                $submissionUrl .= "?userid=" . $userid;
-                $submissionUrl .= "&action=" . $action;
+                $submissionparams = [
+                    'userid' => $userid,
+                    'action' => $action,
+                    'sesskey' => sesskey(),
+                ];
 
                 $sql = "SELECT * FROM {plagiarism_plagaware} WHERE userid = :userid ";
 
@@ -81,84 +87,86 @@ class plagiarism_plugin_plagaware extends plagiarism_plugin
                         $records = $DB->get_records_sql($sql, $params, 0, 1);
                         $reportid = reset($records) ?: null;
 
-                        $type = "file";
-                        $submissionUrl .= "&type=" . $type;
-                        $submissionUrl .= "&fid=" . $linkarray['file']->get_id();
-                        $submissionUrl .= "&contextid=" . $linkarray['file']->get_contextid();
-                        $submissionUrl .= "&cmid=" . $linkarray['file']->get_itemid();
-                        $submissionUrl .= "&return=" . $linkarray['cmid'];
+                        $submissionparams['type'] = 'file';
+                        $submissionparams['fid'] = $linkarray['file']->get_id();
+                        $submissionparams['contextid'] = $linkarray['file']->get_contextid();
+                        $submissionparams['cmid'] = $linkarray['file']->get_itemid();
+                        $submissionparams['return'] = $linkarray['cmid'];
                     } else if (isset($linkarray['content'])) {
-                        if (trim($linkarray['content']) == "")
-                            return;
+                        if (trim($linkarray['content']) == "") {
+                            return "";
+                        }
                         $params['assignment'] = $linkarray['assignment'];
                         $sql .= "AND filetype = 'onlinetext' AND assignid = :assignment AND reporturl IS NOT NULL
                                      ORDER BY timecreated DESC";
                         $records = $DB->get_records_sql($sql, $params, 0, 1);
                         $reportid = reset($records) ?: null;
 
-                        $type = "text";
-                        $submissionUrl .= "&type=" . $type;
-                        $submissionUrl .= "&cmid=" . $linkarray['cmid'];
-                        $submissionUrl .= "&return=" . $linkarray['cmid'];
-                        $submissionUrl .= "&assignment=" . $linkarray['assignment'];
+                        $submissionparams['type'] = 'text';
+                        $submissionparams['cmid'] = $linkarray['cmid'];
+                        $submissionparams['return'] = $linkarray['cmid'];
+                        $submissionparams['assignment'] = $linkarray['assignment'];
                     }
-                    $restartString  = "<br>$submitIcon<a href='$submissionUrl'>" . get_string('restart', 'plagiarism_plagaware') . "</a>";
+                    $submissionUrl = new moodle_url('/plagiarism/plagaware/post.php', $submissionparams);
+                    $restartString  = "<br>$submitIcon" . html_writer::link($submissionUrl, get_string('restart', 'plagiarism_plagaware'));
 
                     $debugstring = "";
                     if ($configsettings->debugmode) {
                         $debugstring = "<br>";
-                        $debugstring .= " UserId: " . (array_key_exists("userid", $params) ? $params['userid'] : "n/a") . " - ";
-                        $debugstring .= " FileId: " . (array_key_exists("fileid", $params) ? $params['fileid'] : "n/a") . " - ";
-                        $debugstring .= " Assignment: " . (array_key_exists("assignment", $params) ? $params['assignment'] : "n/a") . " - ";
-                        $debugstring .= " Created: " . ($reportid ? $reportid->timecreated : "n/a") . " - ";
-                        $debugstring .= " Status: " . ($reportid ? $reportid->status : "n/a") . " - ";
-                        $debugstring .= " ReportUrl: " . ($reportid ? $reportid->reporturl : "n/a");
+                        $debugstring .= " UserId: " . (array_key_exists("userid", $params) ? s($params['userid']) : "n/a") . " - ";
+                        $debugstring .= " FileId: " . (array_key_exists("fileid", $params) ? s($params['fileid']) : "n/a") . " - ";
+                        $debugstring .= " Assignment: " . (array_key_exists("assignment", $params) ? s($params['assignment']) : "n/a") . " - ";
+                        $debugstring .= " Created: " . ($reportid ? s($reportid->timecreated) : "n/a") . " - ";
+                        $debugstring .= " Status: " . ($reportid ? s($reportid->status) : "n/a") . " - ";
+                        $debugstring .= " ReportUrl: " . ($reportid ? s($reportid->reporturl) : "n/a");
                     }
 
-                    if ($reportid) {    // The file/text has already been sent to PlaAware
-                        // The submission to PlagAware failed
+                    if ($reportid) {    // The file/text has already been sent to PlagAware.
+                        // The submission to PlagAware failed.
                         if ($reportid->status == "error") {
                             $returnstring = "<br>$errorIcon";
-                            // later versions of plugin use reporturl for detailed error message
-                            $returnstring .= ($reportid->reporturl == "1") ? get_string('error', 'plagiarism_plagaware') : $reportid->reporturl;
+                            // On failure, reporturl holds the error message returned by PlagAware ("1" for older records).
+                            $returnstring .= ($reportid->reporturl == "1") ? get_string('error', 'plagiarism_plagaware') : s($reportid->reporturl);
                             $returnstring .= $restartString;
                             return $debugstring . $returnstring;
                         }
 
-                        // The callback has been invoked, but PlagAware did not deliver a meantingful result. Needs further checks!
+                        // The callback has been invoked, but PlagAware did not deliver a meaningful result.
                         if (($reportid->status != "waiting") && ((!$reportid->reporturl) || ($reportid->result == "-1") || (!is_numeric($reportid->result)))) {
-                            $returnstring = "<br />$errorIcon";
+                            $returnstring = "<br>$errorIcon";
                             $returnstring .= get_string('error', 'plagiarism_plagaware');
                             $returnstring .= $restartString;
                             return $debugstring . $returnstring;
                         }
 
-                        // We are still waiting for the callback from PlagAware
+                        // We are still waiting for the callback from PlagAware.
                         if ($reportid->status == "waiting") {
-                            $timeout = ((time() - $reportid->timecreated) > (3 * 60 * 60)); // consider > 3h as timeout
-                            // we ran into timeout, offer the option to restart the check
+                            $timeout = ((time() - $reportid->timecreated) > (3 * 60 * 60));
                             if ($timeout) {
+                                // Offer to restart the check.
                                 $returnstring = "<br>$timeoutIcon";
                                 $returnstring .= get_string('timeout', 'plagiarism_plagaware');
                                 $returnstring .= $restartString;
-                            } // normal waiting for callback
-                            else {
+                            } else {
                                 $returnstring = "<br>$waitingicon";
                                 $returnstring .= get_string('wait_for_report', 'plagiarism_plagaware');
                             }
                             return $debugstring . $returnstring;
                         }
 
-                        // callback received and everything is ok
+                        // Callback received and everything is ok.
                         $returnstring = "<br>$okIcon";
-                        $returnstring .= "PlagAware: <a href='https://my.plagaware.com/permalink/$reportid->reporturl' target='_blank'>";
-                        $returnstring .= $reportid->result . "%";
-                        $returnstring .= "</a>";
+                        $returnstring .= "PlagAware: ";
+                        $returnstring .= html_writer::link(
+                            new moodle_url('https://my.plagaware.com/permalink/' . $reportid->reporturl),
+                            s($reportid->result) . "%",
+                            ['target' => '_blank', 'rel' => 'noopener noreferrer']
+                        );
                         return $debugstring . $returnstring;
-                    } // File has not been sent to PlagAware yet
-                    else {
+                    } else {
+                        // Not sent to PlagAware yet.
                         $returnstring = "<br>$submitIcon";
-                        $returnstring .= "<a href='$submissionUrl'>" . get_string('send_file', 'plagiarism_plagaware') . "</a>";
+                        $returnstring .= html_writer::link($submissionUrl, get_string('send_file', 'plagiarism_plagaware'));
                         return $debugstring . $returnstring;
                     }
                 }
@@ -169,11 +177,17 @@ class plagiarism_plugin_plagaware extends plagiarism_plugin
 }
 
 
+/**
+ * Add the PlagAware settings to the assignment settings form.
+ *
+ * @param moodleform_mod $formwrapper
+ * @param MoodleQuickForm $mform
+ */
 function plagiarism_plagaware_coursemodule_standard_elements($formwrapper, $mform)
 {
-    global $DB, $CFG;
+    global $DB;
 
-    // Only show plugin settings for assignments
+    // Only show plugin settings for assignments.
     $modulename = $formwrapper->get_current()->modulename;
     if ($modulename !== 'assign') {
         return;
@@ -183,17 +197,14 @@ function plagiarism_plagaware_coursemodule_standard_elements($formwrapper, $mfor
     $autochecked = 0;
     $cmid = optional_param('update', 0, PARAM_INT);
     if ($cmid) {
-        $sql = "SELECT pca.enabled ";
-        $sql .= "FROM {course_modules} cm ";
-        $sql .= "JOIN {plagiarism_plagaware_assign} pca ON cm.instance = pca.assignid ";
-        $sql .= "WHERE cm.id = :cmid ";
-        $checked = $DB->get_field_sql($sql, array('cmid' => $cmid));
-
-        $sqlz = "SELECT pca.autoenabled ";
-        $sqlz .= "FROM {course_modules} cm ";
-        $sqlz .= "JOIN {plagiarism_plagaware_assign} pca ON cm.instance = pca.assignid ";
-        $sqlz .= "WHERE cm.id = :cmid ";
-        $autochecked = $DB->get_field_sql($sqlz, array('cmid' => $cmid));
+        $sql = "SELECT pca.enabled, pca.autoenabled
+                  FROM {course_modules} cm
+                  JOIN {plagiarism_plagaware_assign} pca ON cm.instance = pca.assignid
+                 WHERE cm.id = :cmid";
+        if ($assignconfig = $DB->get_record_sql($sql, ['cmid' => $cmid], IGNORE_MULTIPLE)) {
+            $checked = $assignconfig->enabled;
+            $autochecked = $assignconfig->autoenabled;
+        }
     }
 
     $configsettings = get_config('plagiarism_plagaware');
@@ -205,20 +216,29 @@ function plagiarism_plagaware_coursemodule_standard_elements($formwrapper, $mfor
         $mform->setDefault('enabled', $checked);
         $mform->addElement('checkbox', 'plagaware_auto', get_string('plagaware_auto_post', 'plagiarism_plagaware'));
         $mform->setDefault('plagaware_auto', $autochecked);
+        $mform->disabledIf('plagaware_auto', 'enabled', 'notchecked');
     }
 }
 
 
+/**
+ * Save the PlagAware settings of an assignment.
+ *
+ * @param stdClass $data Submitted module form data
+ * @param stdClass $course
+ * @return stdClass
+ */
 function plagiarism_plagaware_coursemodule_edit_post_actions($data, $course) {
     global $DB;
 
-    // Only apply to assignment modules
+    // Only apply to assignment modules.
     if ($data->modulename !== 'assign') {
         return $data;
     }
 
+    // The form fields are only shown while PlagAware is enabled globally; otherwise keep the existing settings.
     $configsettings = get_config('plagiarism_plagaware');
-    if (isset($configsettings->enabled)) {
+    if (!empty($configsettings->enabled)) {
         $currentassignmentconfig = $DB->get_record('plagiarism_plagaware_assign', ['assignid' => $data->instance]);
 
         $record = new stdClass();
@@ -226,9 +246,10 @@ function plagiarism_plagaware_coursemodule_edit_post_actions($data, $course) {
         $record->enabled = isset($data->enabled) ? $data->enabled : 0;
         $record->autoenabled = isset($data->plagaware_auto) ? $data->plagaware_auto : 0;
 
-        // Don't allow auto submit if PlagAware is switched off for this assignment (does not make sense and is misleading)
-        if ($record->autoenabled && !$record->enabled) 
+        // Auto submit without PlagAware enabled for the assignment would be misleading.
+        if ($record->autoenabled && !$record->enabled) {
             $record->autoenabled = 0;
+        }
 
         if ($currentassignmentconfig) {
             $record->id = $currentassignmentconfig->id;
@@ -241,18 +262,22 @@ function plagiarism_plagaware_coursemodule_edit_post_actions($data, $course) {
     return $data;
 }
 
-function create_numeric_array_in($sequence)
+/**
+ * Convert a comma-separated list of IDs into an array of integers, dropping invalid entries.
+ *
+ * @param string|null $sequence
+ * @return int[]
+ */
+function plagiarism_plagaware_create_numeric_array_in($sequence)
 {
     if (empty($sequence)) {
         return [];
     }
 
-    // Split on comma and filter to keep only valid integers
     $ids = array_filter(
         array_map('trim', explode(',', $sequence)),
-        fn($id) => ctype_digit($id) // only unsigned integers
+        fn($id) => ctype_digit($id)
     );
 
-    // Convert to integer array
     return array_map('intval', $ids);
 }

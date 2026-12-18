@@ -26,19 +26,10 @@ require_once($CFG->libdir . '/adminlib.php');
 require_once($CFG->libdir . '/plagiarismlib.php');
 require_once($CFG->dirroot . '/plagiarism/plagaware/lib.php');
 
-require_login();
-$url = new moodle_url('/plagiarism/plagaware/settings.php');
-$context = context_system::instance();
-$PAGE->set_url($url);
-$PAGE->set_context($context);
-$pagetitle = get_string('pluginname', 'plagiarism_plagaware');
-$PAGE->set_title($pagetitle);
-
+// Also checks login and the moodle/site:config capability.
 admin_externalpage_setup('plagiarismplagaware');
-$context = context_system::instance();
-require_capability('moodle/site:config', $context, $USER->id, true, "nopermissions");
 
-require_once('plagaware_settings_form.php');
+require_once(__DIR__ . '/plagaware_settings_form.php');
 
 $mform = new plagaware_settings_form();
 
@@ -51,7 +42,7 @@ if ($mform->is_cancelled()) {
 echo $OUTPUT->header();
 
 
-if (($data = $mform->get_data()) && confirm_sesskey()) {
+if ($data = $mform->get_data()) {
     foreach ($data as $field => $value) {
         if (strpos($field, "submit") === false) {
             set_config($field, $value, 'plagiarism_plagaware');
@@ -70,7 +61,7 @@ $config = get_config('plagiarism_plagaware');
 if ($config->debugmode) {
     echo "<h4>Debug Information</h4>";
     if ($config->create_json_index_file) {
-        $file_count = get_lc_file_count();
+        $file_count = plagiarism_plagaware_get_lc_file_count();
         echo ("<p>" . sprintf(get_string('lc_file_count', 'plagiarism_plagaware'), $file_count) . "</p>");
     }
 }
@@ -79,7 +70,12 @@ if ($config->debugmode) {
 echo $OUTPUT->box_end();
 echo $OUTPUT->footer();
 
-function get_lc_file_count()
+/**
+ * Count the files waiting to be picked up by the library synchronization.
+ *
+ * @return int
+ */
+function plagiarism_plagaware_get_lc_file_count()
 {
     global $DB;
 
@@ -87,10 +83,10 @@ function get_lc_file_count()
     $graceSecondsAfterCutoffDate = $config->index_file_grace_seconds_after_cutoff;
 
     // Turn config into arrays of ints
-    $includeIds = create_numeric_array_in($config->lc_include_assignment_ids);
-    $excludeIds = create_numeric_array_in($config->lc_exclude_assignment_ids);
+    $includeIds = plagiarism_plagaware_create_numeric_array_in($config->lc_include_assignment_ids);
+    $excludeIds = plagiarism_plagaware_create_numeric_array_in($config->lc_exclude_assignment_ids);
 
-    $now = time(); // PHP time() replaces UNIX_TIMESTAMP()
+    $now = time();
 
     $params = [
         'now'       => $now,
@@ -111,7 +107,7 @@ function get_lc_file_count()
           AND (f.mimetype LIKE 'application/%' OR f.mimetype = 'text/plain')
           AND (p.status IS NULL OR p.status = 'NEW')";
 
-    // Safe handling of IN/NOT IN filters
+    // Optional filters.
     if (!empty($includeIds)) {
         [$insql, $inparams] = $DB->get_in_or_equal($includeIds, SQL_PARAMS_NAMED, 'inc');
         $sql .= " AND a.id $insql";

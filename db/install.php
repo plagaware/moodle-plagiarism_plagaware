@@ -21,24 +21,32 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+defined('MOODLE_INTERNAL') || die();
+
+/**
+ * Set the default configuration on installation.
+ */
 function xmldb_plagiarism_plagaware_install() {
-    
+    global $CFG;
+
     // Ensure plagiarism system is enabled globally.
     set_config('enableplagiarism', 1);
 
-    // basic 
+    // Regular plagiarism checks.
     set_config('enabled', 0, 'plagiarism_plagaware');
     set_config('plagaware_auto_post', 0, 'plagiarism_plagaware');
     set_config('usercode', '', 'plagiarism_plagaware');
     set_config('debugmode', 0, 'plagiarism_plagaware');
 
-    // new for upload moodle files to library functionality
+    // Library synchronization; paths are relative to the data directory.
     set_config('create_json_index_file', 0, 'plagiarism_plagaware');
     set_config('index_file_grace_seconds_after_cutoff', 30 * 24 * 60 * 60, 'plagiarism_plagaware');
     set_config('index_file_rows_per_batch', 1000, 'plagiarism_plagaware');
-    set_config('index_file_index_path', '/filedir/index.json', 'plagiarism_plagaware');             // relative to data dir
-    set_config('index_file_log_path', '/lc-cache/fileslog.json', 'plagiarism_plagaware');           // relative to data dir
+    set_config('index_file_index_path', '/filedir/index.json', 'plagiarism_plagaware');
+    set_config('index_file_log_path', '/lc-cache/fileslog.json', 'plagiarism_plagaware');
     set_config('lc_include_assignment_ids', '', 'plagiarism_plagaware');
     set_config('lc_exclude_assignment_ids', '', 'plagiarism_plagaware');
 
+    require_once($CFG->dirroot . '/plagiarism/plagaware/plagaware_submissions.php');
+    plagiarism_plugin_plagaware_submissions::get_callback_secret();
 }

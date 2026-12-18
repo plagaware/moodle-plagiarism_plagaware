@@ -24,18 +24,19 @@
 
 defined('MOODLE_INTERNAL') || die();
 
-require_once($CFG->dirroot . '/lib/formslib.php');
+require_once($CFG->libdir . '/formslib.php');
 
-
+/**
+ * Form for the global PlagAware settings.
+ */
 class plagaware_settings_form extends moodleform
 {
 
     /**
-     * Function for form definition
+     * Form definition.
      */
     public function definition()
     {
-        global $DB;
         $mform = $this->_form;
 
         $mform->addElement('header', 'common_header', get_string('common_header', 'plagiarism_plagaware'));
@@ -75,6 +76,4 @@ class plagaware_settings_form extends moodleform
 
         $this->add_action_buttons(true);
     }
-
-    
 }

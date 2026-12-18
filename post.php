@@ -22,31 +22,50 @@
  */
 
 
-require_once('../../config.php');
-defined('MOODLE_INTERNAL') || die();
-require_once('plagaware_submissions.php');
+require_once(__DIR__ . '/../../config.php');
+require_once(__DIR__ . '/plagaware_submissions.php');
 
-$sendtoplagaware = new plagiarism_plugin_plagaware_submissions;
+$type = required_param('type', PARAM_ALPHA);
+$userid = required_param('userid', PARAM_INT);
+$cmidd = optional_param('cmid', 0, PARAM_INT);
+$return = required_param('return', PARAM_INT);
+$action = optional_param('action', '', PARAM_ALPHA);
 
-$type = optional_param('type', 0, PARAM_RAW);
-$userid = optional_param('userid', 0, PARAM_RAW);
-$cmidd = optional_param('cmid', 0, PARAM_RAW);
-$return = optional_param('return', 0, PARAM_RAW);
-$action = optional_param('action', 0, PARAM_RAW);
-$plugin = optional_param('plugin', 0, PARAM_RAW);
+$cm = get_coursemodule_from_id('assign', $return, 0, false, MUST_EXIST);
+require_login($cm->course, false, $cm);
+require_sesskey();
+$context = context_module::instance($cm->id);
+require_capability('mod/assign:grade', $context);
+
 if ($type == "text") {
-	$assignmentid = optional_param('assignment', 0, PARAM_RAW);
-	$post = $sendtoplagaware->check_and_send_submission_text_to_plagaware($userid, $assignmentid);
-} elseif ($type == "file") {
-	$fid = optional_param('fid', 0, PARAM_RAW);
-	$contextid = optional_param('contextid', 0, PARAM_RAW);
-	$post = $sendtoplagaware->check_and_send_submission_file_to_plagaware($userid, $fid, $contextid, $cmidd);
-} 
+	$assignmentid = required_param('assignment', PARAM_INT);
+	if ($assignmentid != $cm->instance) {
+		throw new moodle_exception('invalidrequest', 'error');
+	}
+	$post = plagiarism_plugin_plagaware_submissions::check_and_send_submission_text_to_plagaware($userid, $assignmentid);
+} else if ($type == "file") {
+	$fid = required_param('fid', PARAM_INT);
+	// Only submission files of this assignment may be sent.
+	$isassignmentfile = $DB->record_exists('files', [
+		'id' => $fid,
+		'contextid' => $context->id,
+		'component' => 'assignsubmission_file',
+		'filearea' => 'submission_files',
+		'itemid' => $cmidd,
+		'userid' => $userid,
+	]);
+	if (!$isassignmentfile) {
+		throw new moodle_exception('invalidrequest', 'error');
+	}
+	$post = plagiarism_plugin_plagaware_submissions::check_and_send_submission_file_to_plagaware($userid, $fid, $context->id, $cmidd);
+} else {
+	throw new moodle_exception('invalidrequest', 'error');
+}
 
 if (($action == 'grading') || ($action == 'viewpluginassignsubmission')) {
-	$urltogo = new moodle_url($CFG->wwwroot . '/mod/assign/view.php', array('id' => $return, 'action' => 'grading'));
+	$urltogo = new moodle_url('/mod/assign/view.php', array('id' => $return, 'action' => 'grading'));
 } else {
-	$urltogo = new moodle_url($CFG->wwwroot . '/mod/assign/view.php', array('userid' => $userid, 'id' => $return, 'action' => 'grader'));
+	$urltogo = new moodle_url('/mod/assign/view.php', array('userid' => $userid, 'id' => $return, 'action' => 'grader'));
 }
 
 if ($post) {
@@ -54,5 +73,3 @@ if ($post) {
 } else {
 	redirect($urltogo, get_string('submission_error', 'plagiarism_plagaware'), null, \core\output\notification::NOTIFY_WARNING);
 }
-
-?>

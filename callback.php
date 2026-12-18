@@ -22,27 +22,37 @@
  */
 
 
-require_once('../../config.php');
-defined('MOODLE_INTERNAL') || die();
-global $DB;
-$rid = required_param('recoredid',PARAM_RAW);
-$result = required_param('result',PARAM_RAW);
-$status = required_param('status',PARAM_RAW);
-$id = required_param('id',PARAM_RAW);
+define('NO_MOODLE_COOKIES', true);
 
-$response = print_r($_REQUEST, true);
-$my_file = $CFG->dataroot.'/callback.log';
-$handle = fopen($my_file, 'a') or die('Cannot open file:  ' . $my_file);
-fwrite($handle, $response);
+require_once(__DIR__ . '/../../config.php');
+require_once(__DIR__ . '/plagaware_submissions.php');
 
-$record = new stdClass();
+$rid = optional_param('recordid', 0, PARAM_INT);
+if (!$rid) {
+    // Checks submitted by older plugin versions call back with the misspelt parameter name.
+    $rid = required_param('recoredid', PARAM_INT);
+}
+$token = optional_param('token', '', PARAM_ALPHANUM);
+$result = required_param('result', PARAM_RAW);
+$status = required_param('status', PARAM_TEXT);
+$id = required_param('id', PARAM_TEXT);
 
-$record->id = $rid;
-$record->result = ($result != -1) ? $result : null;
-$record->status = $status;
-$record->reporturl = $id ?: get_string('error', 'plagiarism_plagaware');
-$DB->update_record('plagiarism_plagaware', $record, $bulk = false);
+$record = $DB->get_record('plagiarism_plagaware', ['id' => $rid]);
+if (!$record || !plagiarism_plugin_plagaware_submissions::is_valid_callback($record, $token)) {
+    http_response_code(403);
+    die('Invalid callback');
+}
 
-die("Callback registered");
+if (get_config('plagiarism_plagaware', 'debugmode')) {
+    $logline = sprintf("%s record=%d status=%s result=%s id=%s\n", date('c'), $rid, $status, $result, $id);
+    file_put_contents($CFG->dataroot . '/callback.log', $logline, FILE_APPEND | LOCK_EX);
+}
 
-?>
+$update = new stdClass();
+$update->id = $record->id;
+$update->result = (is_numeric($result) && $result != -1) ? $result : null;
+$update->status = $status;
+$update->reporturl = $id ?: get_string('error', 'plagiarism_plagaware');
+$DB->update_record('plagiarism_plagaware', $update);
+
+die('Callback registered');

@@ -1,11 +1,29 @@
 <?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 namespace plagiarism_plagaware\task;
 
 use stdClass;
 
-defined('MOODLE_INTERNAL') || die();
-
+/**
+ * Scheduled task that exchanges files with the PlagAware LibCrawler (library synchronization).
+ *
+ * @package    plagiarism_plagaware
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
 class scheduledtask extends \core\task\scheduled_task
 {
     public function get_name()
@@ -23,25 +41,23 @@ class scheduledtask extends \core\task\scheduled_task
 
         if (!$config->create_json_index_file) {
             mtrace("File synchronization not activated in global settings.");
-            return true;
+            return;
         }
 
         // Number of maximum records to create in one batch (max. lines in index files)
         $maxNumberOfRowsPerBatch = $config->index_file_rows_per_batch;
-        // Seconds after past cutoff date for an assignment after which files will be uploaded (prevent false positives)
+        // Seconds after the cutoff date of an assignment after which its files are uploaded (prevents false positives).
         $graceSecondsAfterCutoffDate = $config->index_file_grace_seconds_after_cutoff;
-        // file name of log file created by PlagAware LibCrawler docker container
+        // Log file written by the PlagAware LibCrawler docker container.
         $logFilesPath = $CFG->dataroot . $config->index_file_log_path;
-        // file name of index file used to point PlagAware LibCrawler to the files to be uploaded
+        // Index file pointing PlagAware LibCrawler to the files to be uploaded.
         $indexFilePath = $CFG->dataroot . $config->index_file_index_path;
-        // Include assignment ids
-        $inIncludeAssignmentIds = create_numeric_array_in($config->lc_include_assignment_ids);
-        // Exclude assignment ids
-        $inExcludeAssignmentIds = create_numeric_array_in($config->lc_exclude_assignment_ids);
+        $inIncludeAssignmentIds = plagiarism_plagaware_create_numeric_array_in($config->lc_include_assignment_ids);
+        $inExcludeAssignmentIds = plagiarism_plagaware_create_numeric_array_in($config->lc_exclude_assignment_ids);
 
         mtrace('Scheduled task for PlagAware Plugin is running...');
 
-        // Scan the log file of libcrawler and enter the processed files into the plagiarism_plagaware_library table 
+        // Scan the LibCrawler log file and add the processed files to the plagiarism_plagaware_library table.
         mtrace("===== Scanning $logFilesPath for files recently processed by LibCrawler...");
         $addedCount = $this->scan_file_reverse($logFilesPath, function ($line) {
 
@@ -54,13 +70,14 @@ class scheduledtask extends \core\task\scheduled_task
                 return false;
             }
 
+            // Strip the "xx/yy/" directory prefix of the moodledata file path.
             $contenthash = substr($metadata->file, 6);
             if (!$contenthash) {
                 mtrace("Contenthash id is not valid.");
                 return false;
             }
 
-            // add newly processed files in database
+            // Add newly processed files to the database.
             global $DB;
             $libtext = $DB->get_record("plagiarism_plagaware_library", ['contenthash' => $contenthash]);
             if ($libtext) {
@@ -77,7 +94,7 @@ class scheduledtask extends \core\task\scheduled_task
         mtrace("Added $addedCount new records from LibCrawler");
 
         mtrace("===== Querying not yet uploaded files...");
-        $now = time(); // Current timestamp in PHP
+        $now = time();
         $params = [
             'now' => $now,
             'grace' => $graceSecondsAfterCutoffDate,
@@ -110,9 +127,7 @@ class scheduledtask extends \core\task\scheduled_task
             $params += $notparams;
         }
 
-        // Fetch with Moodle’s pagination (cross-DB safe)
         $rows = $DB->get_records_sql($sql, $params, 0, $maxNumberOfRowsPerBatch);
-
 
         $files = [];
         if ($rows && is_array($rows)) {
@@ -122,17 +137,17 @@ class scheduledtask extends \core\task\scheduled_task
                 $relpath = substr($row->contenthash, 0, 2) . '/' . substr($row->contenthash, 2, 2) . '/' . $row->contenthash;
                 $fullpath = $CFG->dataroot . '/filedir/' . $relpath;
                 if (!file_exists($fullpath)) {
-                    mtrace("File $row->id ($fullpath) does not exist");
+                    mtrace("File $row->file_id ($fullpath) does not exist");
                     continue;
                 }
-                $comment = sprintf("Moodle File Id: %s, Assignment Name: %s, User Id: %s", $row->file_id, $row->assignment_name, $row->userid, $row->userid);
+                $comment = sprintf("Moodle File Id: %s, Assignment Name: %s, User Id: %s", $row->file_id, $row->assignment_name, $row->userid);
                 $files[$relpath] = ["id" => $row->file_id, "name" => $row->filename, "date" => $row->timemodified, "author" => "Moodle user #$row->userid", "project" => null, "comment" => $comment];
             }
         } else {
             mtrace("Found no new files to be processed by LibCrawler");
         }
 
-        // Write JSON dump to the index file
+        // Write the JSON dump to the index file.
         $jsonDump = json_encode($files);
         file_put_contents($indexFilePath, $jsonDump, LOCK_EX);
         mtrace("Created JSON export file: " . $indexFilePath);
@@ -140,6 +155,15 @@ class scheduledtask extends \core\task\scheduled_task
         mtrace('Scheduled task for PlagAware Plugin completed.');
     }
 
+    /**
+     * Read a file line by line from the end and pass each line to a callback.
+     *
+     * Stops after several consecutive lines the callback did not process as new.
+     *
+     * @param string $file
+     * @param callable $fn Returns true if the line was processed as a new entry
+     * @return int Number of new entries
+     */
     private function scan_file_reverse($file, $fn)
     {
         if (!file_exists($file)) {
@@ -148,7 +172,7 @@ class scheduledtask extends \core\task\scheduled_task
         }
         $fp = fopen($file, "r");
         if (!$fp) {
-            mtrace("Unable to open file file for reading: $file");
+            mtrace("Unable to open file for reading: $file");
             return 0;
         }
         if (!flock($fp, LOCK_SH)) {
@@ -156,13 +180,13 @@ class scheduledtask extends \core\task\scheduled_task
             mtrace("Unable to get read lock on $file");
             return 0;
         }
-        fseek($fp, 0, SEEK_END); // Move to the end
+        fseek($fp, 0, SEEK_END);
 
         $pos = ftell($fp);
         $buffer = "";
         $addedCount = 0;
         $skippedCount = 0;
-        $maxSkippedCount = 5;   // maximum number of files skipped in a row before we discontinue to look for new records to be added
+        $maxSkippedCount = 5;   // Stop looking for new entries after this many known entries in a row.
         while (($pos > 0) && ($skippedCount < $maxSkippedCount)) {
             $pos--;
             fseek($fp, $pos);
@@ -172,7 +196,7 @@ class scheduledtask extends \core\task\scheduled_task
                 $line = trim($buffer);
                 if ($line) {
                     $wasNew = $fn($line);
-                    if (!$wasNew) {  // object was already existing, we reached the end of new entries and quit
+                    if (!$wasNew) {
                         $skippedCount++;
                     } else {
                         $addedCount++;

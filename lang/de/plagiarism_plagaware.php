@@ -49,6 +49,16 @@ $string['privacy:metadata:userid'] = 'Die ID des Benutzers, der die Datei einger
 $string['privacy:metadata:assignid'] = 'Die ID der Aufgabe, für die die Datei eingereicht wurde.';
 $string['privacy:metadata:fileid'] = 'Die ID der Moodle-Datei.';
 $string['privacy:metadata:result'] = 'Der berechnete Ähnlichkeitswert der Einreichung.';
+$string['privacy:metadata:plagaware_api'] = 'Eingereichte Dateien und Online-Texte werden zur Plagiatsprüfung an den Dienst PlagAware übertragen. Die Prüfung und ihr Prüfbericht werden im PlagAware-Konto dieser Moodle-Instanz gespeichert.';
+$string['privacy:metadata:plagaware_api:content'] = 'Der Inhalt der eingereichten Datei oder des Online-Texts.';
+$string['privacy:metadata:plagaware_api:filename'] = 'Der Name der eingereichten Datei.';
+$string['privacy:metadata:plagaware_api:lang'] = 'Die Sprache des Benutzers, der die Prüfung auslöst; sie wird für den Prüfbericht verwendet.';
+$string['privacy:metadata:plagaware_library'] = 'Ist die Bibliotheks-Synchronisation aktiviert, werden eingereichte Dateien nach dem Abgabeschluss der Aufgabe in die PlagAware-Bibliothek dieser Moodle-Instanz hochgeladen, damit spätere Einreichungen damit verglichen werden können.';
+$string['privacy:metadata:plagaware_library:file'] = 'Der Inhalt der eingereichten Datei.';
+$string['privacy:metadata:plagaware_library:filename'] = 'Der Name der eingereichten Datei.';
+$string['privacy:metadata:plagaware_library:userid'] = 'Die ID des Benutzers, der die Datei eingereicht hat.';
+$string['privacy:metadata:plagaware_library:assignmentname'] = 'Der Name der Aufgabe, für die die Datei eingereicht wurde.';
+$string['privacy:metadata:plagaware_library:timemodified'] = 'Der Zeitpunkt der letzten Änderung der Einreichung.';
 
 $string['taskname'] = 'Geplante Aufgaben für das PlagAware Plugin';
 
