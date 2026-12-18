@@ -9,6 +9,25 @@ For further support, please contact the [PlagAware Support](https://my.plagaware
 
 # Release Notes
 
+## 2.25
+Security release, first stable release since 2.23. **All users should upgrade.** Requires Moodle 4.1 or later.
+- Security: Result callbacks from PlagAware are signed and verified; unauthenticated users can no longer change plagiarism results
+- Security: Fixed stored cross-site scripting (XSS) in the grading views; all report data is escaped
+- Security: Callbacks are only logged in debug mode, and only after successful verification
+- Security: Starting a plagiarism check requires grading permission in the assignment and is limited to its submissions
+- Security: All database queries use placeholders
+- Bugfix: Assignment settings no longer get reset when an assignment is saved while PlagAware is disabled globally
+- Bugfix: Auto submit only sends the files of the submission that was created or updated
+- Bugfix: Long error messages from PlagAware no longer cause a database error
+- Bugfix: Starting a check for a missing online text no longer causes an error
+- Change: Auto submit can only be selected if PlagAware is enabled for the assignment
+- Change: Settings page uses Moodle's standard admin page handling
+- Enhancement: Privacy API declares the data sent to PlagAware
+- Enhancement: Added release notes (CHANGES.md) and configuration guide (CONFIGURATION.md)
+
+Upgrade notes: Plagiarism checks started before the upgrade must be finished by PlagAware within 3 hours; otherwise restart them. If your PlagAware API key is restricted to IP addresses, the outgoing IP add
+ress of your Moodle server must be allowed.
+
 ## 2.24 RC3
 - Bugfix: Plugin assignment settings get overridden by changes in non-assignemnt course modules
 - Change: Note diplayed in plugin assignment settings in case plugin is disabled globally (instead of form)
